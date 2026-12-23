@@ -100,18 +100,34 @@ var GAHPlugin_web_workspaces = (function(exports, jsxRuntime, react, sdk) {
     const field = (key, value) => setEditing((old) => old ? { ...old, [key]: value } : null);
     return /* @__PURE__ */ jsxRuntime.jsxs(jsxRuntime.Fragment, { children: [
       /* @__PURE__ */ jsxRuntime.jsx(sdk.PluginSlot, { api, name: "composer-top", children: /* @__PURE__ */ jsxRuntime.jsxs("div", { className: "gah-scope-bar", children: [
-        scope && !state.messages.length && !state.running && /* @__PURE__ */ jsxRuntime.jsxs("label", { className: "gah-scope-pick", title: sdk.T("发送第一条消息前可以更改", "Can be changed until the first message is sent"), children: [
-          /* @__PURE__ */ jsxRuntime.jsx(sdk.Icon, { name: "folder" }),
-          /* @__PURE__ */ jsxRuntime.jsx("span", { children: sdk.T("项目", "Project") }),
-          /* @__PURE__ */ jsxRuntime.jsxs("select", { value: scope.project_id ?? "", disabled: busy, "aria-label": sdk.T("新对话所属项目", "Project for this new chat"), onChange: (event) => enter({ id: event.target.value }), children: [
-            /* @__PURE__ */ jsxRuntime.jsx("option", { value: "", children: sdk.T("未绑定项目", "No project") }),
-            scope.projects.map((p) => /* @__PURE__ */ jsxRuntime.jsx("option", { value: p.id, children: p.name }, p.id))
-          ] })
-        ] }),
-        scope && !state.messages.length && !state.running && /* @__PURE__ */ jsxRuntime.jsxs("button", { type: "button", className: "gah-scope-dir", disabled: busy, title: `${scope.workspace ?? ""}
+        scope && !state.messages.length && !state.running && /* @__PURE__ */ jsxRuntime.jsxs("div", { className: "gah-scope-row", children: [
+          /* @__PURE__ */ jsxRuntime.jsxs("label", { className: "gah-scope-pick", title: sdk.T("发送第一条消息前可以更改", "Can be changed until the first message is sent"), children: [
+            /* @__PURE__ */ jsxRuntime.jsx(sdk.Icon, { name: "folder" }),
+            /* @__PURE__ */ jsxRuntime.jsx("span", { className: "gah-scope-label", children: sdk.T("项目", "Project") }),
+            /* @__PURE__ */ jsxRuntime.jsxs("select", { value: scope.project_id ?? "", disabled: busy, "aria-label": sdk.T("新对话所属项目", "Project for this new chat"), onChange: (event) => {
+              const val = event.target.value;
+              if (val === "__new__") {
+                open("create");
+                return;
+              }
+              if (val === "__edit__") {
+                open("update");
+                return;
+              }
+              enter({ id: val });
+            }, children: [
+              /* @__PURE__ */ jsxRuntime.jsx("option", { value: "", children: sdk.T("未绑定项目", "No project") }),
+              scope.projects.map((p) => /* @__PURE__ */ jsxRuntime.jsx("option", { value: p.id, children: p.name }, p.id)),
+              /* @__PURE__ */ jsxRuntime.jsx("option", { value: "__new__", children: sdk.T("+ 新建项目...", "+ New project...") }),
+              scope.project && /* @__PURE__ */ jsxRuntime.jsx("option", { value: "__edit__", children: sdk.T("项目设置...", "Project settings...") })
+            ] }),
+            /* @__PURE__ */ jsxRuntime.jsx("span", { className: "gah-scope-chev", "aria-hidden": "true", children: "▾" })
+          ] }),
+          /* @__PURE__ */ jsxRuntime.jsxs("button", { type: "button", className: "gah-scope-dir", disabled: busy, title: `${scope.workspace ?? ""}
 ${scope.project ? sdk.T("点击修改项目目录", "Click to change the project directory") : sdk.T("点击切换工作目录", "Click to switch directory")}`, onClick: () => open("workspace"), children: [
-          /* @__PURE__ */ jsxRuntime.jsx("span", { children: sdk.T("目录", "Directory") }),
-          /* @__PURE__ */ jsxRuntime.jsx("b", { children: (scope.workspace ?? "").replace(/[\\/]+$/, "").split(/[\\/]/).pop() || scope.workspace })
+            /* @__PURE__ */ jsxRuntime.jsx("span", { children: sdk.T("目录", "Directory") }),
+            /* @__PURE__ */ jsxRuntime.jsx("b", { children: (scope.workspace ?? "").replace(/[\\/]+$/, "").split(/[\\/]/).pop() || scope.workspace })
+          ] })
         ] }),
         !!suggestions.length && /* @__PURE__ */ jsxRuntime.jsx("div", { className: "gah-slash", role: "listbox", "aria-label": sdk.T("命令", "Command"), children: suggestions.map((item, index) => /* @__PURE__ */ jsxRuntime.jsxs("div", { className: `gah-slash-item${index === selected ? " active" : ""}`, role: "option", "aria-selected": index === selected, onMouseDown: (event) => {
           event.preventDefault();

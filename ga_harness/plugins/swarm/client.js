@@ -1,5 +1,399 @@
 (function(jsxRuntime, react, sdk) {
   "use strict";
+  async function copyText(text) {
+    var _a;
+    if ((_a = navigator.clipboard) == null ? void 0 : _a.writeText) {
+      try {
+        await navigator.clipboard.writeText(text);
+        return;
+      } catch {
+      }
+    }
+    const el = document.createElement("textarea");
+    el.value = text;
+    el.style.position = "fixed";
+    el.style.opacity = "0";
+    document.body.appendChild(el);
+    el.select();
+    document.execCommand("copy");
+    document.body.removeChild(el);
+  }
+  function downloadJson(filename, text) {
+    const blob = new Blob([text], { type: "application/json;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  }
+  function TemplatesModal({
+    api,
+    sessionId,
+    memberCount,
+    onClose
+  }) {
+    const [tab, setTab] = react.useState("library");
+    const [items, setItems] = react.useState([]);
+    const [templatesDir, setTemplatesDir] = react.useState("");
+    const [loading, setLoading] = react.useState(false);
+    const [working, setWorking] = react.useState(false);
+    const [status, setStatus] = react.useState(null);
+    const [applyThreads, setApplyThreads] = react.useState(true);
+    const [applySchedules, setApplySchedules] = react.useState(true);
+    const [applyReflections, setApplyReflections] = react.useState(false);
+    const [applyBossModel, setApplyBossModel] = react.useState(false);
+    const [overwriteRules, setOverwriteRules] = react.useState(false);
+    const [applyMode, setApplyMode] = react.useState("merge");
+    const [saveName, setSaveName] = react.useState("");
+    const [saveDesc, setSaveDesc] = react.useState("");
+    const [incThreads, setIncThreads] = react.useState(true);
+    const [incSchedules, setIncSchedules] = react.useState(true);
+    const [incReflections, setIncReflections] = react.useState(true);
+    const [importJson, setImportJson] = react.useState("");
+    const [importUrl, setImportUrl] = react.useState("");
+    const loadList = react.useCallback(async () => {
+      setLoading(true);
+      try {
+        const res = await api.post("templates", { action: "list" });
+        setItems((res == null ? void 0 : res.templates) || []);
+        if (res == null ? void 0 : res.templates_dir) setTemplatesDir(res.templates_dir);
+      } catch (err) {
+        setStatus({ tone: "err", text: sdk.errorText(err) });
+      } finally {
+        setLoading(false);
+      }
+    }, [api]);
+    react.useEffect(() => {
+      void loadList();
+    }, [loadList]);
+    react.useEffect(() => {
+      const onKey = (e) => {
+        if (e.key === "Escape") onClose();
+      };
+      window.addEventListener("keydown", onKey);
+      return () => window.removeEventListener("keydown", onKey);
+    }, [onClose]);
+    const handleSave = async () => {
+      if (!saveName.trim()) {
+        setStatus({ tone: "err", text: sdk.T("请先填写模板名称", "Please enter a template name") });
+        return;
+      }
+      setWorking(true);
+      setStatus(null);
+      try {
+        const res = await api.post("templates", {
+          action: "save",
+          session_id: sessionId,
+          name: saveName.trim(),
+          description: saveDesc.trim(),
+          include_threads: incThreads,
+          include_schedules: incSchedules,
+          include_reflections: incReflections
+        });
+        setItems((res == null ? void 0 : res.templates) || []);
+        setStatus({ tone: "ok", text: sdk.T(`已保存模板「${saveName.trim()}」`, `Saved template "${saveName.trim()}"`) });
+        setTab("library");
+      } catch (err) {
+        setStatus({ tone: "err", text: sdk.errorText(err) });
+      } finally {
+        setWorking(false);
+      }
+    };
+    const handleExport = async (mode, tplId) => {
+      setWorking(true);
+      setStatus(null);
+      try {
+        const body = { action: "export" };
+        if (tplId) body.id = tplId;
+        else {
+          body.session_id = sessionId;
+          body.name = saveName.trim() || `swarm-team-${sessionId.slice(0, 6)}`;
+          body.description = saveDesc.trim();
+          body.include_threads = incThreads;
+          body.include_schedules = incSchedules;
+          body.include_reflections = incReflections;
+        }
+        const res = await api.post("templates", body);
+        if (mode === "copy") {
+          await copyText(res.json_text);
+          setStatus({ tone: "ok", text: sdk.T("已复制分享 JSON 到剪贴板（已去除本机路径与历史消息）", "Copied portable template JSON to clipboard") });
+        } else {
+          downloadJson(`${res.template.id}.gah-team.json`, res.json_text);
+          setStatus({ tone: "ok", text: sdk.T(`已下载 ${res.template.id}.gah-team.json`, `Downloaded ${res.template.id}.gah-team.json`) });
+        }
+      } catch (err) {
+        setStatus({ tone: "err", text: sdk.errorText(err) });
+      } finally {
+        setWorking(false);
+      }
+    };
+    const handleExportPlugin = async (tplId) => {
+      setWorking(true);
+      setStatus(null);
+      try {
+        const body = { action: "export_plugin" };
+        if (tplId) body.id = tplId;
+        else {
+          body.session_id = sessionId;
+          body.name = saveName.trim() || `swarm-team-${sessionId.slice(0, 6)}`;
+          body.description = saveDesc.trim();
+          body.include_threads = incThreads;
+          body.include_schedules = incSchedules;
+          body.include_reflections = incReflections;
+        }
+        const res = await api.post("templates", body);
+        await copyText(res.plugin_dir).catch(() => {
+        });
+        setStatus({
+          tone: "ok",
+          text: sdk.T(
+            `已生成市场插件包（路径已复制）：${res.plugin_dir}。推送到公开 GitHub 仓库并添加 topic "ga-harness-plugin" 即可在插件市场分享。`,
+            `Generated plugin package (path copied): ${res.plugin_dir}. Push to a public GitHub repo with topic "ga-harness-plugin" to share in the Plugin Market.`
+          )
+        });
+      } catch (err) {
+        setStatus({ tone: "err", text: sdk.errorText(err) });
+      } finally {
+        setWorking(false);
+      }
+    };
+    const handleApply = async (item) => {
+      var _a, _b;
+      if (applyReflections && item.reflection_count > 0) {
+        const ok = await sdk.confirmDialog({
+          title: sdk.T("确认启用模板中的监听脚本？", "Enable monitor scripts from this template?"),
+          message: sdk.T(
+            `模板「${item.name}」包含 ${item.reflection_count} 个 Python 监听脚本，会在本机执行。请确认模板来源可信。`,
+            `Template "${item.name}" contains ${item.reflection_count} Python monitor script(s) that execute on this host. Confirm you trust the source.`
+          )
+        });
+        if (!ok) return;
+      }
+      setWorking(true);
+      setStatus(null);
+      try {
+        const res = await api.post("templates", {
+          action: "apply",
+          session_id: sessionId,
+          id: item.id,
+          mode: applyMode,
+          include_threads: applyThreads,
+          include_schedules: applySchedules,
+          include_reflections: applyReflections,
+          apply_boss_model: applyBossModel,
+          overwrite_rules: overwriteRules
+        });
+        const a = res.applied;
+        const summary = sdk.T(
+          `已套用「${res.template_name}」：新增/更新员工 ${a.members}（跳过 ${a.skipped_members}）、线程 ${a.threads}、定时 ${a.schedules}、监听 ${a.reflections}${a.boss_bound ? "，已切换老板模型" : ""}`,
+          `Applied "${res.template_name}": members ${a.members} (skipped ${a.skipped_members}), threads ${a.threads}, schedules ${a.schedules}, monitors ${a.reflections}${a.boss_bound ? ", boss model updated" : ""}`
+        );
+        setStatus({
+          tone: ((_a = res.warnings) == null ? void 0 : _a.length) ? "warn" : "ok",
+          text: ((_b = res.warnings) == null ? void 0 : _b.length) ? `${summary}；注意：${res.warnings.join("；")}` : summary
+        });
+      } catch (err) {
+        setStatus({ tone: "err", text: sdk.errorText(err) });
+      } finally {
+        setWorking(false);
+      }
+    };
+    const handleDelete = async (item) => {
+      const ok = await sdk.confirmDialog({
+        title: sdk.T(`删除模板「${item.name}」？`, `Delete template "${item.name}"?`),
+        message: sdk.T("只删除模板文件，不会影响已经在运行或已套用的团队会话。", "Deletes only the saved template file. Existing sessions are untouched.")
+      });
+      if (!ok) return;
+      setWorking(true);
+      setStatus(null);
+      try {
+        const res = await api.post("templates", { action: "delete", id: item.id });
+        setItems((res == null ? void 0 : res.templates) || []);
+        setStatus({ tone: "ok", text: sdk.T(`已删除模板「${item.name}」`, `Deleted "${item.name}"`) });
+      } catch (err) {
+        setStatus({ tone: "err", text: sdk.errorText(err) });
+      } finally {
+        setWorking(false);
+      }
+    };
+    const handleFilePick = (e) => {
+      var _a;
+      const file = (_a = e.target.files) == null ? void 0 : _a[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        setImportJson(String(reader.result || ""));
+        setImportUrl("");
+        setStatus({ tone: "ok", text: sdk.T(`已读取文件：${file.name}，点下方「导入到模板库」完成`, `Loaded ${file.name}; click Import to save`) });
+      };
+      reader.readAsText(file, "utf-8");
+      e.target.value = "";
+    };
+    const handleImport = async () => {
+      var _a, _b, _c, _d;
+      if (!importJson.trim() && !importUrl.trim()) {
+        setStatus({ tone: "err", text: sdk.T("请粘贴 JSON、选择文件，或输入 https:// 链接", "Paste JSON, pick a file, or enter an https:// URL") });
+        return;
+      }
+      setWorking(true);
+      setStatus(null);
+      try {
+        const body = { action: "import" };
+        if (importJson.trim()) body.json_text = importJson.trim();
+        else body.url = importUrl.trim();
+        const res = await api.post("templates", body);
+        setItems((res == null ? void 0 : res.templates) || []);
+        setImportJson("");
+        setImportUrl("");
+        setTab("library");
+        const warn = ((_a = res == null ? void 0 : res.summary) == null ? void 0 : _a.reflection_count) ? sdk.T(`（含 ${res.summary.reflection_count} 个监听脚本，套用时默认不勾选执行）`, ` (includes ${res.summary.reflection_count} monitor script(s), unchecked by default on apply)`) : "";
+        setStatus({ tone: ((_b = res == null ? void 0 : res.summary) == null ? void 0 : _b.reflection_count) ? "warn" : "ok", text: sdk.T(`已导入模板「${((_c = res == null ? void 0 : res.summary) == null ? void 0 : _c.name) || ""}」${warn}`, `Imported "${((_d = res == null ? void 0 : res.summary) == null ? void 0 : _d.name) || ""}"${warn}`) });
+      } catch (err) {
+        setStatus({ tone: "err", text: sdk.errorText(err) });
+      } finally {
+        setWorking(false);
+      }
+    };
+    return /* @__PURE__ */ jsxRuntime.jsx("div", { className: "gah-sw-tpl-backdrop", role: "dialog", "aria-modal": "true", "aria-label": sdk.T("团队模板与分享", "Team templates & sharing"), onClick: (e) => {
+      if (e.target === e.currentTarget) onClose();
+    }, children: /* @__PURE__ */ jsxRuntime.jsxs("div", { className: "gah-sw-tpl-modal", children: [
+      /* @__PURE__ */ jsxRuntime.jsxs("div", { className: "gah-sw-tpl-head", children: [
+        /* @__PURE__ */ jsxRuntime.jsxs("div", { children: [
+          /* @__PURE__ */ jsxRuntime.jsx("h3", { children: sdk.T("团队模板与分享", "Team templates & sharing") }),
+          /* @__PURE__ */ jsxRuntime.jsx("p", { children: sdk.T("保存当前团队到本机模板库、在新会话一键套用，或导出 JSON / 插件市场包分享给别人。", "Save reusable teams locally, apply to any session in one click, or export JSON / plugin market bundles.") })
+        ] }),
+        /* @__PURE__ */ jsxRuntime.jsx("button", { type: "button", className: "gah-sw-ctrl-btn", onClick: onClose, children: sdk.T("关闭", "Close") })
+      ] }),
+      /* @__PURE__ */ jsxRuntime.jsxs("div", { className: "gah-sw-tpl-tabs", role: "tablist", children: [
+        /* @__PURE__ */ jsxRuntime.jsx("button", { type: "button", role: "tab", "aria-selected": tab === "library", className: tab === "library" ? "active" : "", onClick: () => setTab("library"), children: sdk.T(`已保存模板 (${items.length})`, `Saved (${items.length})`) }),
+        /* @__PURE__ */ jsxRuntime.jsx("button", { type: "button", role: "tab", "aria-selected": tab === "save", className: tab === "save" ? "active" : "", onClick: () => setTab("save"), children: sdk.T("保存当前团队", "Save current team") }),
+        /* @__PURE__ */ jsxRuntime.jsx("button", { type: "button", role: "tab", "aria-selected": tab === "import", className: tab === "import" ? "active" : "", onClick: () => setTab("import"), children: sdk.T("导入分享", "Import") })
+      ] }),
+      status ? /* @__PURE__ */ jsxRuntime.jsx("div", { className: `gah-sw-tpl-status tone-${status.tone}`, role: "status", children: status.text }) : null,
+      /* @__PURE__ */ jsxRuntime.jsxs("div", { className: "gah-sw-tpl-body", children: [
+        tab === "library" ? /* @__PURE__ */ jsxRuntime.jsxs(jsxRuntime.Fragment, { children: [
+          /* @__PURE__ */ jsxRuntime.jsxs("div", { className: "gah-sw-tpl-opts", children: [
+            /* @__PURE__ */ jsxRuntime.jsx("span", { className: "gah-sw-tpl-opts-label", children: sdk.T("套用选项：", "Apply options:") }),
+            /* @__PURE__ */ jsxRuntime.jsxs("label", { children: [
+              /* @__PURE__ */ jsxRuntime.jsx("input", { type: "checkbox", checked: applyThreads, onChange: (e) => setApplyThreads(e.target.checked) }),
+              " ",
+              sdk.T("任务线程", "Threads")
+            ] }),
+            /* @__PURE__ */ jsxRuntime.jsxs("label", { children: [
+              /* @__PURE__ */ jsxRuntime.jsx("input", { type: "checkbox", checked: applySchedules, onChange: (e) => setApplySchedules(e.target.checked) }),
+              " ",
+              sdk.T("定时任务", "Schedules")
+            ] }),
+            /* @__PURE__ */ jsxRuntime.jsxs("label", { children: [
+              /* @__PURE__ */ jsxRuntime.jsx("input", { type: "checkbox", checked: applyReflections, onChange: (e) => setApplyReflections(e.target.checked) }),
+              " ",
+              sdk.T("监听脚本(Python)", "Monitors (Python)")
+            ] }),
+            /* @__PURE__ */ jsxRuntime.jsxs("label", { children: [
+              /* @__PURE__ */ jsxRuntime.jsx("input", { type: "checkbox", checked: applyBossModel, onChange: (e) => setApplyBossModel(e.target.checked) }),
+              " ",
+              sdk.T("老板模型", "Boss model")
+            ] }),
+            /* @__PURE__ */ jsxRuntime.jsxs("label", { children: [
+              /* @__PURE__ */ jsxRuntime.jsx("input", { type: "checkbox", checked: overwriteRules, onChange: (e) => setOverwriteRules(e.target.checked) }),
+              " ",
+              sdk.T("覆盖 RULES.md", "Overwrite RULES.md")
+            ] }),
+            /* @__PURE__ */ jsxRuntime.jsxs("select", { value: applyMode, onChange: (e) => setApplyMode(e.target.value === "replace" ? "replace" : "merge"), "aria-label": sdk.T("同名员工策略", "Duplicate member mode"), children: [
+              /* @__PURE__ */ jsxRuntime.jsx("option", { value: "merge", children: sdk.T("同名员工：跳过保留", "Existing: skip") }),
+              /* @__PURE__ */ jsxRuntime.jsx("option", { value: "replace", children: sdk.T("同名员工：覆盖更新", "Existing: replace") })
+            ] })
+          ] }),
+          loading && !items.length ? /* @__PURE__ */ jsxRuntime.jsx("p", { className: "gah-sw-tpl-empty", children: sdk.T("加载中...", "Loading...") }) : null,
+          !loading && !items.length ? /* @__PURE__ */ jsxRuntime.jsx("p", { className: "gah-sw-tpl-empty", children: sdk.T("还没有保存的团队模板。切到「保存当前团队」或「导入分享」添加第一个。", "No templates saved yet. Save the current team or import one to get started.") }) : null,
+          /* @__PURE__ */ jsxRuntime.jsx("div", { className: "gah-sw-tpl-list", children: items.map((item) => /* @__PURE__ */ jsxRuntime.jsxs("div", { className: "gah-sw-tpl-card", children: [
+            /* @__PURE__ */ jsxRuntime.jsxs("div", { className: "gah-sw-tpl-card-top", children: [
+              /* @__PURE__ */ jsxRuntime.jsxs("div", { children: [
+                /* @__PURE__ */ jsxRuntime.jsx("strong", { children: item.name }),
+                /* @__PURE__ */ jsxRuntime.jsx("span", { className: "gah-sw-tpl-id", children: item.id })
+              ] }),
+              /* @__PURE__ */ jsxRuntime.jsx("span", { className: "gah-sw-tpl-counts", children: sdk.T(
+                `${item.member_count} 员工 · ${item.thread_count} 线程 · ${item.schedule_count} 定时 · ${item.reflection_count} 监听`,
+                `${item.member_count} members · ${item.thread_count} threads · ${item.schedule_count} sched · ${item.reflection_count} monitors`
+              ) })
+            ] }),
+            item.description ? /* @__PURE__ */ jsxRuntime.jsx("p", { className: "gah-sw-tpl-desc", children: item.description }) : null,
+            /* @__PURE__ */ jsxRuntime.jsx("div", { className: "gah-sw-tpl-members", children: item.members.map((m) => /* @__PURE__ */ jsxRuntime.jsxs("span", { className: "gah-sw-tpl-chip", children: [
+              m.name,
+              " · ",
+              m.role,
+              m.model ? ` (${m.model})` : ""
+            ] }, m.name)) }),
+            /* @__PURE__ */ jsxRuntime.jsxs("div", { className: "gah-sw-tpl-actions", children: [
+              /* @__PURE__ */ jsxRuntime.jsx("button", { type: "button", className: "gah-sw-ctrl-btn gah-sw-tpl-primary", disabled: working, onClick: () => void handleApply(item), children: sdk.T("套用到当前会话", "Apply to session") }),
+              /* @__PURE__ */ jsxRuntime.jsx("button", { type: "button", className: "gah-sw-ctrl-btn", disabled: working, onClick: () => void handleExport("copy", item.id), children: sdk.T("复制分享", "Copy JSON") }),
+              /* @__PURE__ */ jsxRuntime.jsx("button", { type: "button", className: "gah-sw-ctrl-btn", disabled: working, onClick: () => void handleExport("download", item.id), children: sdk.T("下载 .json", "Download") }),
+              /* @__PURE__ */ jsxRuntime.jsx("button", { type: "button", className: "gah-sw-ctrl-btn", disabled: working, onClick: () => void handleExportPlugin(item.id), children: sdk.T("导出市场包", "Market bundle") }),
+              /* @__PURE__ */ jsxRuntime.jsx("button", { type: "button", className: "gah-sw-ctrl-btn gah-sw-tpl-danger", disabled: working, onClick: () => void handleDelete(item), children: sdk.T("删除", "Delete") })
+            ] })
+          ] }, item.id)) }),
+          templatesDir ? /* @__PURE__ */ jsxRuntime.jsx("p", { className: "gah-sw-tpl-foot", children: sdk.T(`模板库目录：${templatesDir}`, `Template folder: ${templatesDir}`) }) : null
+        ] }) : null,
+        tab === "save" ? /* @__PURE__ */ jsxRuntime.jsxs("div", { className: "gah-sw-tpl-form", children: [
+          /* @__PURE__ */ jsxRuntime.jsxs("label", { children: [
+            /* @__PURE__ */ jsxRuntime.jsx("span", { children: sdk.T("模板名称", "Template name") }),
+            /* @__PURE__ */ jsxRuntime.jsx("input", { type: "text", value: saveName, onChange: (e) => setSaveName(e.target.value), placeholder: sdk.T("例如：五哈混剪六人团队", "e.g. Variety clip 6-member team"), maxLength: 80 })
+          ] }),
+          /* @__PURE__ */ jsxRuntime.jsxs("label", { children: [
+            /* @__PURE__ */ jsxRuntime.jsx("span", { children: sdk.T("简介（可选）", "Description (optional)") }),
+            /* @__PURE__ */ jsxRuntime.jsx("textarea", { rows: 2, value: saveDesc, onChange: (e) => setSaveDesc(e.target.value), placeholder: sdk.T("说明适用场景、分工链条与默认模型", "Describe workflow and recommended models"), maxLength: 400 })
+          ] }),
+          /* @__PURE__ */ jsxRuntime.jsxs("div", { className: "gah-sw-tpl-opts", children: [
+            /* @__PURE__ */ jsxRuntime.jsxs("label", { children: [
+              /* @__PURE__ */ jsxRuntime.jsx("input", { type: "checkbox", checked: incThreads, onChange: (e) => setIncThreads(e.target.checked) }),
+              " ",
+              sdk.T("包含任务线程", "Include threads")
+            ] }),
+            /* @__PURE__ */ jsxRuntime.jsxs("label", { children: [
+              /* @__PURE__ */ jsxRuntime.jsx("input", { type: "checkbox", checked: incSchedules, onChange: (e) => setIncSchedules(e.target.checked) }),
+              " ",
+              sdk.T("包含定时任务", "Include schedules")
+            ] }),
+            /* @__PURE__ */ jsxRuntime.jsxs("label", { children: [
+              /* @__PURE__ */ jsxRuntime.jsx("input", { type: "checkbox", checked: incReflections, onChange: (e) => setIncReflections(e.target.checked) }),
+              " ",
+              sdk.T("包含监听脚本", "Include monitors")
+            ] })
+          ] }),
+          /* @__PURE__ */ jsxRuntime.jsx("p", { className: "gah-sw-tpl-note", children: sdk.T(
+            "导出与保存时会自动剔除历史消息、运行状态、会话 ID 和个人笔记，并把团队目录路径替换成 {{TEAM_DIR}} 占位符，不含任何 API 密钥。",
+            "Chat history, run state, session IDs, personal notes, and local team paths ({{TEAM_DIR}}) are stripped automatically. No API keys are ever included."
+          ) }),
+          /* @__PURE__ */ jsxRuntime.jsxs("div", { className: "gah-sw-tpl-actions", children: [
+            /* @__PURE__ */ jsxRuntime.jsx("button", { type: "button", className: "gah-sw-ctrl-btn gah-sw-tpl-primary", disabled: working || memberCount === 0, onClick: () => void handleSave(), children: sdk.T("保存到模板库", "Save to library") }),
+            /* @__PURE__ */ jsxRuntime.jsx("button", { type: "button", className: "gah-sw-ctrl-btn", disabled: working || memberCount === 0, onClick: () => void handleExport("copy"), children: sdk.T("复制当前团队 JSON", "Copy JSON") }),
+            /* @__PURE__ */ jsxRuntime.jsx("button", { type: "button", className: "gah-sw-ctrl-btn", disabled: working || memberCount === 0, onClick: () => void handleExport("download"), children: sdk.T("下载 .json", "Download .json") }),
+            /* @__PURE__ */ jsxRuntime.jsx("button", { type: "button", className: "gah-sw-ctrl-btn", disabled: working || memberCount === 0, onClick: () => void handleExportPlugin(), children: sdk.T("导出插件市场包", "Export market bundle") })
+          ] }),
+          memberCount === 0 ? /* @__PURE__ */ jsxRuntime.jsx("p", { className: "gah-sw-tpl-note", children: sdk.T("当前会话还没有员工，无法保存。", "Hire at least one employee before saving.") }) : null
+        ] }) : null,
+        tab === "import" ? /* @__PURE__ */ jsxRuntime.jsxs("div", { className: "gah-sw-tpl-form", children: [
+          /* @__PURE__ */ jsxRuntime.jsxs("label", { children: [
+            /* @__PURE__ */ jsxRuntime.jsx("span", { children: sdk.T("方式一：从 GitHub 仓库或 https:// JSON 链接导入", "Option 1: Import from GitHub repo or https:// JSON URL") }),
+            /* @__PURE__ */ jsxRuntime.jsx("input", { type: "url", value: importUrl, onChange: (e) => setImportUrl(e.target.value), placeholder: "https://github.com/owner/repo" })
+          ] }),
+          /* @__PURE__ */ jsxRuntime.jsxs("label", { children: [
+            /* @__PURE__ */ jsxRuntime.jsx("span", { children: sdk.T("方式二：粘贴分享 JSON 或上传 .json 文件", "Option 2: Paste JSON or upload a .json file") }),
+            /* @__PURE__ */ jsxRuntime.jsx("div", { className: "gah-sw-tpl-upload-row", children: /* @__PURE__ */ jsxRuntime.jsx("input", { type: "file", accept: ".json,application/json", onChange: handleFilePick }) }),
+            /* @__PURE__ */ jsxRuntime.jsx("textarea", { rows: 7, value: importJson, onChange: (e) => setImportJson(e.target.value), placeholder: '{"format":"gah-swarm-template","version":1,...}' })
+          ] }),
+          /* @__PURE__ */ jsxRuntime.jsx("p", { className: "gah-sw-tpl-note", children: sdk.T(
+            '和「插件市场」配合方式：点「导出市场包」会生成包含 plugin.toml、main.py、team-template.json 和 README.md 的目录；推送到公开 GitHub 仓库并加上 topic "ga-harness-plugin"，别人就能在「设置 → 插件市场」一键安装（启用后模板会自动同步进这里）。',
+            'Plugin Market tip: "Market bundle" generates plugin.toml, main.py, team-template.json, and README.md. Push to a public GitHub repo with topic "ga-harness-plugin" to share via Settings → Plugin Market.'
+          ) }),
+          /* @__PURE__ */ jsxRuntime.jsx("div", { className: "gah-sw-tpl-actions", children: /* @__PURE__ */ jsxRuntime.jsx("button", { type: "button", className: "gah-sw-ctrl-btn gah-sw-tpl-primary", disabled: working, onClick: () => void handleImport(), children: sdk.T("导入到模板库", "Import to library") }) })
+        ] }) : null
+      ] })
+    ] }) });
+  }
   function memberSession(m) {
     const slots = m.threads || [];
     if (m.session) {
@@ -1727,7 +2121,7 @@ ${line}`;
       ] })
     ] });
   }
-  function RosterPanel({ view, state, busy, api, post, openSession }) {
+  function RosterPanel({ view, state, busy, api, post, openSession, onOpenTemplates }) {
     var _a, _b, _c, _d, _e, _f;
     const [catalog, setCatalog] = react.useState(null);
     const [acpOptions, setAcpOptions] = react.useState(() => {
@@ -1812,7 +2206,8 @@ ${line}`;
       ] }),
       !view.members.length ? /* @__PURE__ */ jsxRuntime.jsxs("div", { className: "gah-sw-empty", children: [
         /* @__PURE__ */ jsxRuntime.jsx("b", { children: sdk.T("老板还没有招募员工", "No employees hired yet") }),
-        /* @__PURE__ */ jsxRuntime.jsx("span", { children: sdk.T("直接告诉老板你的目标，老板会根据需要自行招募员工并分工。", "Tell the Boss your goal and they will hire employees as needed.") })
+        /* @__PURE__ */ jsxRuntime.jsx("span", { children: sdk.T("直接告诉老板你的目标，老板会根据需要自行招募员工并分工；或一键套用已保存的团队模板。", "Tell the Boss your goal to hire employees, or apply a saved team template in one click.") }),
+        /* @__PURE__ */ jsxRuntime.jsx("button", { type: "button", className: "gah-sw-ctrl-btn gah-sw-tpl-primary", onClick: onOpenTemplates, children: /* @__PURE__ */ jsxRuntime.jsx("span", { children: sdk.T("从模板导入团队", "Apply team template") }) })
       ] }) : /* @__PURE__ */ jsxRuntime.jsx("div", { className: "gah-sw-roster-list", children: view.members.map((m) => {
         var _a2, _b2, _c2, _d2, _e2, _f2, _g, _h;
         const currentModel = m.model_key || m.model || "";
@@ -2070,68 +2465,89 @@ ${line}`;
     const { state, data, sid, busy, post, openSession } = useSwarm(api);
     const [tab, setTab] = react.useState("tasks");
     const [creatingTask, setCreatingTask] = react.useState(false);
+    const [showTemplates, setShowTemplates] = react.useState(false);
     const position = react.useMemo(() => react.createRef(), [sid]);
     const view = data == null ? void 0 : data.view;
     if (!sid || !view || !view.enabled && !view.messages.length && !view.members.length) return null;
     const taskCount = (view.threads || []).filter(isBoardThread).length;
     const runningWorkers = view.members.reduce((sum, m) => sum + (m.running_threads || 0), 0);
     const label = runningWorkers > 0 ? sdk.T(`团队动态 (${runningWorkers} 运行中)`, `Team Activity (${runningWorkers})`) : sdk.T("团队动态", "Team Activity");
-    return /* @__PURE__ */ jsxRuntime.jsx(sdk.ViewPanel, { api, label, order: 6, className: "gah-sw-view", children: /* @__PURE__ */ jsxRuntime.jsxs("div", { className: "gah-sw-shell", children: [
-      /* @__PURE__ */ jsxRuntime.jsx("div", { className: "gah-sw-toolbar", children: /* @__PURE__ */ jsxRuntime.jsxs("div", { className: "gah-sw-toolbar-inner", children: [
-        /* @__PURE__ */ jsxRuntime.jsxs("div", { className: "gah-sw-subtabs", role: "tablist", children: [
-          /* @__PURE__ */ jsxRuntime.jsxs("button", { type: "button", role: "tab", "aria-selected": tab === "tasks", className: tab === "tasks" ? "active" : "", onClick: () => setTab("tasks"), children: [
-            /* @__PURE__ */ jsxRuntime.jsx("span", { children: sdk.T("任务与协作", "Tasks") }),
-            /* @__PURE__ */ jsxRuntime.jsx("span", { className: "gah-sw-tab-count", children: taskCount || view.messages.length })
+    return /* @__PURE__ */ jsxRuntime.jsxs(sdk.ViewPanel, { api, label, order: 6, className: "gah-sw-view", children: [
+      /* @__PURE__ */ jsxRuntime.jsxs("div", { className: "gah-sw-shell", children: [
+        /* @__PURE__ */ jsxRuntime.jsx("div", { className: "gah-sw-toolbar", children: /* @__PURE__ */ jsxRuntime.jsxs("div", { className: "gah-sw-toolbar-inner", children: [
+          /* @__PURE__ */ jsxRuntime.jsxs("div", { className: "gah-sw-subtabs", role: "tablist", children: [
+            /* @__PURE__ */ jsxRuntime.jsxs("button", { type: "button", role: "tab", "aria-selected": tab === "tasks", className: tab === "tasks" ? "active" : "", onClick: () => setTab("tasks"), children: [
+              /* @__PURE__ */ jsxRuntime.jsx("span", { children: sdk.T("任务与协作", "Tasks") }),
+              /* @__PURE__ */ jsxRuntime.jsx("span", { className: "gah-sw-tab-count", children: taskCount || view.messages.length })
+            ] }),
+            /* @__PURE__ */ jsxRuntime.jsxs("button", { type: "button", role: "tab", "aria-selected": tab === "roster", className: tab === "roster" ? "active" : "", onClick: () => setTab("roster"), children: [
+              /* @__PURE__ */ jsxRuntime.jsx("span", { children: sdk.T("员工花名册", "Roster") }),
+              /* @__PURE__ */ jsxRuntime.jsx("span", { className: "gah-sw-tab-count", children: view.members.length })
+            ] }),
+            view.me === "boss" ? /* @__PURE__ */ jsxRuntime.jsx("button", { type: "button", role: "tab", "aria-selected": tab === "boss", className: tab === "boss" ? "active" : "", onClick: () => setTab("boss"), children: /* @__PURE__ */ jsxRuntime.jsx("span", { children: sdk.T("老板执行过程", "Boss Log") }) }) : null,
+            /* @__PURE__ */ jsxRuntime.jsxs("button", { type: "button", role: "tab", "aria-selected": tab === "schedules", className: tab === "schedules" ? "active" : "", onClick: () => setTab("schedules"), children: [
+              /* @__PURE__ */ jsxRuntime.jsx("span", { children: sdk.T("定时与监听", "Monitors & Schedules") }),
+              /* @__PURE__ */ jsxRuntime.jsx("span", { className: "gah-sw-tab-count", children: view.schedules.length + (((_a = view.reflections) == null ? void 0 : _a.length) || 0) })
+            ] })
           ] }),
-          /* @__PURE__ */ jsxRuntime.jsxs("button", { type: "button", role: "tab", "aria-selected": tab === "roster", className: tab === "roster" ? "active" : "", onClick: () => setTab("roster"), children: [
-            /* @__PURE__ */ jsxRuntime.jsx("span", { children: sdk.T("员工花名册", "Roster") }),
-            /* @__PURE__ */ jsxRuntime.jsx("span", { className: "gah-sw-tab-count", children: view.members.length })
-          ] }),
-          view.me === "boss" ? /* @__PURE__ */ jsxRuntime.jsx("button", { type: "button", role: "tab", "aria-selected": tab === "boss", className: tab === "boss" ? "active" : "", onClick: () => setTab("boss"), children: /* @__PURE__ */ jsxRuntime.jsx("span", { children: sdk.T("老板执行过程", "Boss Log") }) }) : null,
-          /* @__PURE__ */ jsxRuntime.jsxs("button", { type: "button", role: "tab", "aria-selected": tab === "schedules", className: tab === "schedules" ? "active" : "", onClick: () => setTab("schedules"), children: [
-            /* @__PURE__ */ jsxRuntime.jsx("span", { children: sdk.T("定时与监听", "Monitors & Schedules") }),
-            /* @__PURE__ */ jsxRuntime.jsx("span", { className: "gah-sw-tab-count", children: view.schedules.length + (((_a = view.reflections) == null ? void 0 : _a.length) || 0) })
+          /* @__PURE__ */ jsxRuntime.jsxs("div", { className: "gah-sw-controls", children: [
+            tab === "tasks" ? /* @__PURE__ */ jsxRuntime.jsx("button", { type: "button", className: "gah-sw-ctrl-btn gah-sw-new-btn", onClick: () => setCreatingTask((v) => !v), children: /* @__PURE__ */ jsxRuntime.jsx("span", { children: creatingTask ? sdk.T("取消新建", "Cancel") : sdk.T("+ 新建任务", "+ New task") }) }) : null,
+            view.me !== "boss" ? /* @__PURE__ */ jsxRuntime.jsxs("button", { type: "button", className: "gah-sw-ctrl-btn", onClick: () => void openSession(view.id, sdk.T("老板会话", "Boss")), children: [
+              /* @__PURE__ */ jsxRuntime.jsx(BackIcon, {}),
+              /* @__PURE__ */ jsxRuntime.jsx("span", { children: sdk.T("返回老板会话", "Back to Boss") })
+            ] }) : null,
+            /* @__PURE__ */ jsxRuntime.jsx(
+              "button",
+              {
+                type: "button",
+                className: "gah-sw-ctrl-btn",
+                onClick: () => setShowTemplates(true),
+                children: /* @__PURE__ */ jsxRuntime.jsx("span", { children: sdk.T("团队模板", "Templates") })
+              }
+            ),
+            /* @__PURE__ */ jsxRuntime.jsxs(
+              "button",
+              {
+                type: "button",
+                className: `gah-sw-ctrl-btn${view.paused ? " is-paused" : ""}`,
+                disabled: busy,
+                onClick: () => void post("pause", { paused: !view.paused }),
+                children: [
+                  view.paused ? /* @__PURE__ */ jsxRuntime.jsx(PlayIcon, {}) : /* @__PURE__ */ jsxRuntime.jsx(PauseIcon, {}),
+                  /* @__PURE__ */ jsxRuntime.jsx("span", { children: view.paused ? sdk.T("恢复团队", "Resume team") : sdk.T("暂停团队", "Pause team") })
+                ]
+              }
+            )
           ] })
-        ] }),
-        /* @__PURE__ */ jsxRuntime.jsxs("div", { className: "gah-sw-controls", children: [
-          tab === "tasks" ? /* @__PURE__ */ jsxRuntime.jsx("button", { type: "button", className: "gah-sw-ctrl-btn gah-sw-new-btn", onClick: () => setCreatingTask((v) => !v), children: /* @__PURE__ */ jsxRuntime.jsx("span", { children: creatingTask ? sdk.T("取消新建", "Cancel") : sdk.T("+ 新建任务", "+ New task") }) }) : null,
-          view.me !== "boss" ? /* @__PURE__ */ jsxRuntime.jsxs("button", { type: "button", className: "gah-sw-ctrl-btn", onClick: () => void openSession(view.id, sdk.T("老板会话", "Boss")), children: [
-            /* @__PURE__ */ jsxRuntime.jsx(BackIcon, {}),
-            /* @__PURE__ */ jsxRuntime.jsx("span", { children: sdk.T("返回老板会话", "Back to Boss") })
-          ] }) : null,
-          /* @__PURE__ */ jsxRuntime.jsxs(
-            "button",
+        ] }) }),
+        /* @__PURE__ */ jsxRuntime.jsxs("div", { className: "gah-sw-body", children: [
+          tab === "tasks" ? /* @__PURE__ */ jsxRuntime.jsx(
+            TasksWorkspace,
             {
-              type: "button",
-              className: `gah-sw-ctrl-btn${view.paused ? " is-paused" : ""}`,
-              disabled: busy,
-              onClick: () => void post("pause", { paused: !view.paused }),
-              children: [
-                view.paused ? /* @__PURE__ */ jsxRuntime.jsx(PlayIcon, {}) : /* @__PURE__ */ jsxRuntime.jsx(PauseIcon, {}),
-                /* @__PURE__ */ jsxRuntime.jsx("span", { children: view.paused ? sdk.T("恢复团队", "Resume team") : sdk.T("暂停团队", "Pause team") })
-              ]
+              view,
+              busy,
+              api,
+              post,
+              openSession,
+              creating: creatingTask,
+              onCreatingChange: setCreatingTask
             }
-          )
+          ) : null,
+          tab === "roster" ? /* @__PURE__ */ jsxRuntime.jsx(RosterPanel, { view, state, busy, api, post, openSession, onOpenTemplates: () => setShowTemplates(true) }) : null,
+          tab === "boss" && view.me === "boss" ? /* @__PURE__ */ jsxRuntime.jsx("div", { className: "gah-sw-pane gah-sw-pane-proc", children: /* @__PURE__ */ jsxRuntime.jsx(BossProcessLog, { sid, messages: state.messages ?? [], position }, sid) }) : null,
+          tab === "schedules" ? /* @__PURE__ */ jsxRuntime.jsx(SchedulesPanel, { view, busy, post }) : null
         ] })
-      ] }) }),
-      /* @__PURE__ */ jsxRuntime.jsxs("div", { className: "gah-sw-body", children: [
-        tab === "tasks" ? /* @__PURE__ */ jsxRuntime.jsx(
-          TasksWorkspace,
-          {
-            view,
-            busy,
-            api,
-            post,
-            openSession,
-            creating: creatingTask,
-            onCreatingChange: setCreatingTask
-          }
-        ) : null,
-        tab === "roster" ? /* @__PURE__ */ jsxRuntime.jsx(RosterPanel, { view, state, busy, api, post, openSession }) : null,
-        tab === "boss" && view.me === "boss" ? /* @__PURE__ */ jsxRuntime.jsx("div", { className: "gah-sw-pane gah-sw-pane-proc", children: /* @__PURE__ */ jsxRuntime.jsx(BossProcessLog, { sid, messages: state.messages ?? [], position }, sid) }) : null,
-        tab === "schedules" ? /* @__PURE__ */ jsxRuntime.jsx(SchedulesPanel, { view, busy, post }) : null
-      ] })
-    ] }) });
+      ] }),
+      showTemplates ? /* @__PURE__ */ jsxRuntime.jsx(
+        TemplatesModal,
+        {
+          api,
+          sessionId: view.id,
+          memberCount: view.members.length,
+          onClose: () => setShowTemplates(false)
+        }
+      ) : null
+    ] });
   }
   function SwarmPlugin({ api }) {
     react.useEffect(() => api.mount("composer-menu", /* @__PURE__ */ jsxRuntime.jsx(Toggle, { api })), [api]);

@@ -28,6 +28,15 @@ from types import SimpleNamespace
 
 from ga_harness.sessions import EFFORTS
 from ga_harness.worker import EMPTY_REPLY, LLM_FAILED
+if __package__:
+    from . import templates as swarm_templates
+else:
+    import importlib.util as _tpl_import
+    _tpl_spec = _tpl_import.spec_from_file_location(
+        "gah_swarm_templates", Path(__file__).resolve().with_name("templates.py")
+    )
+    swarm_templates = _tpl_import.module_from_spec(_tpl_spec)
+    _tpl_spec.loader.exec_module(swarm_templates)
 
 log = logging.getLogger(__name__)
 HERE = Path(__file__).resolve().parent
@@ -2688,6 +2697,321 @@ def apply(ctx, config):
                 "server_time": _host_now_iso(),
             }
 
+    def _boss_model_spec(team):
+        service = _acp()
+        if service:
+            try:
+                bound = service["binding"](team["id"]) or {}
+                if bound.get("enabled") and bound.get("agent"):
+                    sub = f":{bound['model']}" if bound.get("model") else ""
+                    return f"acp:{bound['agent']}{sub}", (bound.get("effort") or None)
+            except Exception:
+                pass
+        try:
+            bstate = sessions.state_of(team["id"]) or {}
+            return (bstate.get("model") or None), (bstate.get("effort") or None)
+        except Exception:
+            return None, None
+
+    def _build_team_template(team, body):
+        with lock:
+            root = _ensure_team_files(team)
+            boss_model, boss_effort = _boss_model_spec(team)
+            ref_items = []
+            if reflections is not None:
+                for rec in reflections.records.values():
+                    if rec.get("parent") == team["id"] and rec.get("status") not in ("stopped", "done", "error", "interrupted"):
+                        ref_items.append(dict(rec))
+
+            def _read_sop(member):
+                p = Path(member.get("sop_file") or (root / "roles" / f"{_safe_slug(member['name'])}.md"))
+                return _read_text(p, limit=MAX_TEXT)
+
+            default_name = str(body.get("name") or "").strip()
+            if not default_name:
+                try:
+                    rec = sessions.get(team["id"], light=True) or {}
+                    default_name = str(rec.get("title") or "").strip()
+                except Exception:
+                    default_name = ""
+            if not default_name:
+                default_name = f"swarm-{team['id'][:8]}"
+            return swarm_templates.build_template(
+                team,
+                name=default_name,
+                description=str(body.get("description") or "").strip(),
+                team_dir=root,
+                read_member_sop=_read_sop,
+                boss_model=boss_model,
+                boss_effort=boss_effort,
+                reflection_items=ref_items,
+                template_id=body.get("id") or None,
+                include_threads=bool(body.get("include_threads", True)),
+                include_schedules=bool(body.get("include_schedules", True)),
+                include_reflections=bool(body.get("include_reflections", True)),
+            )
+
+    def templates_op(body):
+        action = str(body.get("action") or "list").strip().lower()
+        if action == "list":
+            return {
+                "templates": swarm_templates.list_templates(),
+                "templates_dir": str(swarm_templates.templates_dir()),
+                "export_dir": str(swarm_templates.export_root_dir()),
+            }
+        if action == "get":
+            tpl = swarm_templates.load_template(_text(body, "id", required=True, limit=80))
+            return {"ok": True, "template": tpl}
+        if action == "delete":
+            swarm_templates.delete_template(_text(body, "id", required=True, limit=80))
+            return {"ok": True, "templates": swarm_templates.list_templates()}
+        if action == "import":
+            tpl = swarm_templates.parse_import(body)
+            if str(body.get("name") or "").strip():
+                tpl["name"] = str(body["name"]).strip()[:80]
+                tpl["id"] = swarm_templates.safe_id(body.get("id") or tpl["name"])
+            if "description" in body and body.get("description") is not None:
+                tpl["description"] = str(body["description"]).strip()[:400]
+            saved = swarm_templates.save_template(tpl)
+            return {
+                "ok": True,
+                "template": tpl,
+                "summary": swarm_templates.summary_of(tpl, source_file=str(saved)),
+                "file": str(saved),
+                "templates": swarm_templates.list_templates(),
+            }
+        if action == "save":
+            sid = _sid(body)
+            with lock:
+                team, _, _, _ = _locate_any(sid)
+                if team is None:
+                    raise ValueError("no swarm found for this session")
+            tpl = _build_team_template(team, body)
+            saved = swarm_templates.save_template(tpl)
+            return {
+                "ok": True,
+                "template": tpl,
+                "summary": swarm_templates.summary_of(tpl, source_file=str(saved)),
+                "file": str(saved),
+                "templates": swarm_templates.list_templates(),
+            }
+        if action == "export":
+            tid = str(body.get("id") or "").strip()
+            if tid:
+                tpl = swarm_templates.load_template(tid)
+            else:
+                sid = _sid(body)
+                with lock:
+                    team, _, _, _ = _locate_any(sid)
+                    if team is None:
+                        raise ValueError("no swarm found for this session")
+                tpl = _build_team_template(team, body)
+            return {
+                "ok": True,
+                "template": tpl,
+                "json_text": json.dumps(tpl, ensure_ascii=False, indent=2),
+            }
+        if action == "export_plugin":
+            tid = str(body.get("id") or "").strip()
+            if tid:
+                tpl = swarm_templates.load_template(tid)
+            else:
+                sid = _sid(body)
+                with lock:
+                    team, _, _, _ = _locate_any(sid)
+                    if team is None:
+                        raise ValueError("no swarm found for this session")
+                tpl = _build_team_template(team, body)
+            out_dir = swarm_templates.export_market_plugin(tpl)
+            return {
+                "ok": True,
+                "plugin_dir": str(out_dir),
+                "plugin_name": out_dir.name,
+                "template": tpl,
+            }
+        if action == "apply":
+            sid = _sid(body)
+            if body.get("id"):
+                raw_tpl = swarm_templates.load_template(str(body["id"]))
+            else:
+                raw_tpl = swarm_templates.parse_import(body)
+            mode = str(body.get("mode") or "merge").strip().lower()
+            if mode not in ("merge", "replace"):
+                mode = "merge"
+            include_threads = bool(body.get("include_threads", True))
+            include_schedules = bool(body.get("include_schedules", True))
+            include_reflections = bool(body.get("include_reflections", False))
+            apply_boss_model = bool(body.get("apply_boss_model", False))
+            overwrite_rules = bool(body.get("overwrite_rules", False))
+
+            warnings = []
+            applied = {"members": 0, "skipped_members": 0, "threads": 0, "schedules": 0, "reflections": 0, "rules_written": False, "boss_bound": False}
+            ref_to_start = []
+
+            with lock:
+                t_any, actor, _, _ = _locate_any(sid)
+                if t_any is not None and actor != BOSS:
+                    raise ValueError("cannot apply a team template onto an employee session")
+                team = teams.get(sid)
+                if team is None:
+                    rec = {}
+                    try:
+                        rec = sessions.get(sid, light=True) or {}
+                    except Exception:
+                        pass
+                    team = teams[sid] = _new_team(sid, rec.get("workspace") or "")
+                else:
+                    team["enabled"] = True
+                    team["paused"] = False
+                root = _ensure_team_files(team)
+                tpl = swarm_templates.expand_for_team(raw_tpl, root)
+
+                rules_path = root / "RULES.md"
+                existing_rules = _read_text(rules_path, limit=MAX_TEXT).strip()
+                is_stub = len(existing_rules) < 160 and "Record standing rules" in existing_rules
+                if tpl.get("rules") and (overwrite_rules or not existing_rules or is_stub):
+                    _write_text(rules_path, tpl["rules"].rstrip() + "\n")
+                    applied["rules_written"] = True
+
+                for m in tpl.get("members") or []:
+                    mname = _validate_name(m["name"])
+                    existing = team["members"].get(mname)
+                    if existing and not existing.get("removed") and mode == "merge":
+                        applied["skipped_members"] += 1
+                        continue
+                    model_info = {"model": None, "model_key": None}
+                    if m.get("model"):
+                        try:
+                            model_info = _resolve_model(m["model"])
+                        except (ValueError, RuntimeError) as err:
+                            warnings.append(f"{mname}: 模型 {m['model']} 不可用（{err}），已改为继承老板模型")
+                    effort = None
+                    if m.get("effort"):
+                        try:
+                            effort = _resolve_effort(m["effort"])
+                        except ValueError:
+                            warnings.append(f"{mname}: 强度 {m['effort']} 无效，已留空继承")
+                    slug = _safe_slug(mname)
+                    sop_path = root / "roles" / f"{slug}.md"
+                    notes_path = root / "notes" / f"{slug}.md"
+                    _write_text(sop_path, f"# {mname} ({m['role']})\n\n{m['sop']}\n")
+                    if not notes_path.exists():
+                        _write_text(notes_path, f"# {mname} — Personal Notes\n\nRecord reusable lessons and tips here.\n")
+                    if existing and not existing.get("removed"):
+                        existing.update({
+                            "role": m["role"],
+                            "summary": m["summary"],
+                            "model": model_info["model"],
+                            "model_key": model_info["model_key"],
+                            "effort": effort,
+                            "sop_file": str(sop_path),
+                            "notes_file": str(notes_path),
+                        })
+                        _sync_member_model_to_idle_sessions(team, existing)
+                    else:
+                        team["members"][mname] = {
+                            "name": mname,
+                            "role": m["role"],
+                            "summary": m["summary"],
+                            "model": model_info["model"],
+                            "model_key": model_info["model_key"],
+                            "effort": effort,
+                            "removed": False,
+                            "created": time.time(),
+                            "sop_file": str(sop_path),
+                            "notes_file": str(notes_path),
+                            "slot": None,
+                            "last_thread": None,
+                        }
+                    applied["members"] += 1
+
+                if include_threads:
+                    for t in tpl.get("threads") or []:
+                        tid = _clean_thread(t["id"])
+                        tinfo = _ensure_thread(team, tid, title=t.get("title") or tid, default_status=t.get("status") or "todo")
+                        tinfo["title"] = t.get("title") or tid
+                        tinfo["status"] = t.get("status") or "todo"
+                        tinfo["note"] = str(t.get("note") or "")[:MAX_THREAD_NOTE]
+                        tinfo["auto_note"] = False
+                        tinfo["checklist"] = _normalize_checklist(t.get("checklist") or [])
+                        tinfo["updated"] = time.time()
+                        applied["threads"] += 1
+
+                if include_schedules:
+                    existing_titles = {s.get("title") for s in team.setdefault("schedules", [])}
+                    for s in tpl.get("schedules") or []:
+                        if s["title"] in existing_titles:
+                            continue
+                        team["sched_seq"] = team.get("sched_seq", 0) + 1
+                        secs = max(10, int(s.get("interval_seconds") or 3600))
+                        team["schedules"].append({
+                            "id": f"s{team['sched_seq']}",
+                            "title": s["title"],
+                            "prompt": s["prompt"],
+                            "interval_seconds": secs,
+                            "enabled": True,
+                            "created": time.time(),
+                            "next_run": time.time() + secs,
+                            "last_run": None,
+                            "runs": 0,
+                        })
+                        existing_titles.add(s["title"])
+                        applied["schedules"] += 1
+
+                if include_reflections and (tpl.get("reflections") or []):
+                    if reflections is None:
+                        warnings.append("conductor-reflect 插件未启用，已跳过监听脚本")
+                    else:
+                        swarm_templates.ensure_referenced_dirs(tpl, root)
+                        live_titles = {r.get("title") for r in reflections.listing(team["id"])}
+                        for r in tpl.get("reflections") or []:
+                            if r["title"] in live_titles:
+                                continue
+                            ref_to_start.append(r)
+
+                _add_message(
+                    team, BOSS, "system",
+                    f"套用团队模板「{tpl['name']}」：员工 +{applied['members']}、线程 +{applied['threads']}、定时 +{applied['schedules']}",
+                    thread="main", kind="system", from_session=team["id"],
+                )
+                team_id = team["id"]
+
+            if apply_boss_model and (tpl.get("boss") or {}).get("model"):
+                bmodel = tpl["boss"]["model"]
+                beffort = tpl["boss"].get("effort")
+                try:
+                    if not _busy(team_id):
+                        minfo = _resolve_model(bmodel)
+                        _bind_session_model(team_id, minfo["model"], minfo["model_key"], beffort)
+                        applied["boss_bound"] = True
+                    else:
+                        warnings.append("老板会话正在运行，已跳过老板模型切换")
+                except (ValueError, RuntimeError) as err:
+                    warnings.append(f"老板模型 {bmodel} 不可用（{err}），保持当前老板模型")
+
+            for r in ref_to_start:
+                try:
+                    reflect_op({
+                        "session_id": team_id,
+                        "action": "start",
+                        "title": r["title"],
+                        "to": r.get("to") or "boss",
+                        "thread": r.get("thread") or "main",
+                        "instruction": r.get("instruction") or "",
+                        "code": r["code"],
+                        "args": r.get("args") or [],
+                        "timeout": r.get("timeout") or 30,
+                        "lifetime": r.get("lifetime", 0),
+                    })
+                    applied["reflections"] += 1
+                except Exception as err:
+                    warnings.append(f"监听「{r['title']}」启动失败：{err}")
+
+            _publish()
+            wake.set()
+            return {"ok": True, "template_name": tpl["name"], "applied": applied, "warnings": warnings}
+        raise ValueError("action must be list, get, save, export, import, apply, delete, or export_plugin")
+
     # ---- RPC & HTTP routing ----------------------------------------------
     RPC_OPS = {
         "role": role_info,
@@ -2990,6 +3314,7 @@ def apply(ctx, config):
             ("POST", "remove"): _route(web_remove),
             ("POST", "thread"): _route(thread_op),
             ("POST", "thread_messages"): _route(thread_messages_op),
+            ("POST", "templates"): _route(templates_op),
         },
     ))
 

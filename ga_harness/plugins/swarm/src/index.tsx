@@ -3,6 +3,7 @@ import {
   CHAT_VIEW, ProcessLog, T, ViewPanel, confirmDialog, defineReact, errorText, host, pages, useHost, useMessageWindow, useViews, views,
   type HostState, type Message, type MessageWindowPosition, type PluginAPI,
 } from '@gah/sdk';
+import { TemplatesModal } from './TemplatesModal';
 
 type ThreadSlot = {
   thread: string; title: string; session: string; status: string;
@@ -1978,10 +1979,11 @@ function TasksWorkspace({
   );
 }
 
-function RosterPanel({ view, state, busy, api, post, openSession }: {
+function RosterPanel({ view, state, busy, api, post, openSession, onOpenTemplates }: {
   view: View; state: HostState; busy: boolean; api: PluginAPI;
   post: <T = unknown>(path: string, body?: Record<string, unknown>) => Promise<T | null>;
   openSession: (id: string, title?: string) => Promise<void>;
+  onOpenTemplates: () => void;
 }) {
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [acpOptions, setAcpOptions] = useState<Record<string, AcpOptionsEntry>>(() => {
@@ -2072,7 +2074,10 @@ function RosterPanel({ view, state, busy, api, post, openSession }: {
         {!view.members.length ? (
           <div className="gah-sw-empty">
             <b>{T('老板还没有招募员工', 'No employees hired yet')}</b>
-            <span>{T('直接告诉老板你的目标，老板会根据需要自行招募员工并分工。', 'Tell the Boss your goal and they will hire employees as needed.')}</span>
+            <span>{T('直接告诉老板你的目标，老板会根据需要自行招募员工并分工；或一键套用已保存的团队模板。', 'Tell the Boss your goal to hire employees, or apply a saved team template in one click.')}</span>
+            <button type="button" className="gah-sw-ctrl-btn gah-sw-tpl-primary" onClick={onOpenTemplates}>
+              <span>{T('从模板导入团队', 'Apply team template')}</span>
+            </button>
           </div>
         ) : (
           <div className="gah-sw-roster-list">
@@ -2390,6 +2395,7 @@ function TeamActivityView({ api }: { api: PluginAPI }) {
   const { state, data, sid, busy, post, openSession } = useSwarm(api);
   const [tab, setTab] = useState<'tasks' | 'roster' | 'boss' | 'schedules'>('tasks');
   const [creatingTask, setCreatingTask] = useState(false);
+  const [showTemplates, setShowTemplates] = useState(false);
   const position = useMemo(() => createRef<MessageWindowPosition>(), [sid]);
   const view = data?.view;
 
@@ -2439,6 +2445,13 @@ function TeamActivityView({ api }: { api: PluginAPI }) {
               ) : null}
               <button
                 type="button"
+                className="gah-sw-ctrl-btn"
+                onClick={() => setShowTemplates(true)}
+              >
+                <span>{T('团队模板', 'Templates')}</span>
+              </button>
+              <button
+                type="button"
                 className={`gah-sw-ctrl-btn${view.paused ? ' is-paused' : ''}`}
                 disabled={busy}
                 onClick={() => void post('pause', { paused: !view.paused })}
@@ -2462,7 +2475,7 @@ function TeamActivityView({ api }: { api: PluginAPI }) {
               onCreatingChange={setCreatingTask}
             />
           ) : null}
-          {tab === 'roster' ? <RosterPanel view={view} state={state} busy={busy} api={api} post={post} openSession={openSession} /> : null}
+          {tab === 'roster' ? <RosterPanel view={view} state={state} busy={busy} api={api} post={post} openSession={openSession} onOpenTemplates={() => setShowTemplates(true)} /> : null}
           {tab === 'boss' && view.me === 'boss' ? (
             <div className="gah-sw-pane gah-sw-pane-proc">
               <BossProcessLog key={sid} sid={sid} messages={state.messages ?? []} position={position} />
@@ -2471,6 +2484,14 @@ function TeamActivityView({ api }: { api: PluginAPI }) {
           {tab === 'schedules' ? <SchedulesPanel view={view} busy={busy} post={post} /> : null}
         </div>
       </div>
+      {showTemplates ? (
+        <TemplatesModal
+          api={api}
+          sessionId={view.id}
+          memberCount={view.members.length}
+          onClose={() => setShowTemplates(false)}
+        />
+      ) : null}
     </ViewPanel>
   );
 }

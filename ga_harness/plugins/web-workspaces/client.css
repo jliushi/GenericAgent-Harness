@@ -24,11 +24,18 @@
 .gah-ws-actions button:hover:not(:disabled){filter:brightness(.9)}
 .gah-ws-actions button:disabled{opacity:.45;cursor:default}
 @media(max-width:600px){.gah-ws-dialog{padding:18px;max-height:calc(100dvh - 20px)}}
-.gah-scope-pick{display:inline-flex;align-items:center;gap:6px;margin:0 0 6px 4px;padding:2px 4px 2px 8px;border:1px solid var(--border);border-radius:999px;font-size:12px;color:var(--muted)}
-.gah-scope-pick .gah-ico{width:14px;height:14px}
-.gah-scope-pick select{border:0;background:transparent;color:var(--text);font:inherit;max-width:220px;cursor:pointer;padding:2px}
+.gah-scope-row{display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px;margin:0 0 6px 2px;min-width:0}
+.gah-scope-pick{position:relative;display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 8px;border:1px solid var(--border);border-radius:999px;background:var(--surface);font-size:12px;color:var(--muted);max-width:100%;box-sizing:border-box;transition:border-color .15s,background .15s}
+.gah-scope-pick:hover{border-color:var(--muted)}
+.gah-scope-pick:focus-within{border-color:var(--text);box-shadow:0 0 0 2px color-mix(in srgb,var(--text) 12%,transparent)}
+.gah-scope-pick .gah-ico{width:13px;height:13px;flex:none}
+.gah-scope-label{flex:none;line-height:1}
+.gah-scope-pick select{appearance:none;-webkit-appearance:none;border:0;outline:0;background:transparent;color:var(--text);font:inherit;font-size:12px;font-weight:500;max-width:200px;height:24px;line-height:24px;cursor:pointer;padding:0 14px 0 2px;text-overflow:ellipsis}
+.gah-scope-pick select:focus,.gah-scope-pick select:focus-visible{outline:none;box-shadow:none}
+.gah-scope-pick select option{background:var(--surface);color:var(--text)}
 .gah-scope-pick select:disabled{opacity:.5;cursor:default}
-.gah-scope-dir{display:inline-flex;align-items:center;gap:6px;border:0;background:transparent;color:var(--muted,inherit);font:inherit;font-size:12px;padding:2px 4px;cursor:pointer;max-width:260px}
+.gah-scope-chev{position:absolute;right:8px;top:50%;transform:translateY(-50%);pointer-events:none;font-size:10px;line-height:1;color:var(--muted)}
+.gah-scope-dir{display:inline-flex;align-items:center;gap:5px;height:26px;border:1px solid var(--border);border-radius:999px;background:transparent;color:var(--muted,inherit);font:inherit;font-size:12px;padding:0 10px;cursor:pointer;max-width:260px;box-sizing:border-box;transition:border-color .15s,background .15s}
 .gah-scope-dir b{font-weight:500;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.gah-scope-dir:hover:not(:disabled) b{text-decoration:underline}
+.gah-scope-dir:hover:not(:disabled){border-color:var(--muted);background:var(--surface)}
 .gah-scope-dir:disabled{opacity:.5;cursor:default}
